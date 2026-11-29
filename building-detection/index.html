@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenStreetMap Building Detector</title>
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <style>
+    html, body, #map { height: 100%; margin: 0; }
+    .control-box {
+      position: absolute; z-index: 1000; top: 12px; left: 12px;
+      background: rgba(255,255,255,0.95); padding: 10px 12px; border-radius: 12px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.1); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .status { font-size: 12px; opacity: 0.8; margin-top: 6px; }
+    .count { font-weight: 600; }
+    .warning { color: #a35800; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="control-box">
+    <label style="display:flex; align-items:center; gap:8px; cursor:pointer">
+      <input id="toggle" type="checkbox" checked />
+      <span>Detect buildings in view</span>
+    </label>
+    <div class="status" id="status">Move/zoom the map to load buildings.</div>
+    <div class="status">Buildings shown: <span id="count" class="count">0</span></div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <!-- osmtogeojson to convert Overpass JSON to GeoJSON -->
+  <script src="https://unpkg.com/osmtogeojson@3.0.0-beta.4/osmtogeojson.js"></script>
+
+  <script>
+    // --- Helpers ---
+    function debounce(fn, delay) {
+      let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn.apply(null, args), delay); };
+    }
+
+    function bboxAreaSqDeg(b) { // rough area in degree^2 (for throttling huge queries)
+      return Math.abs((b.getEast()-b.getWest()) * (b.getNorth()-b.getSouth()));
+    }
+
+    const statusEl = document.getElementById('status');
+    const countEl = document.getElementById('count');
+    const toggleEl = document.getElementById('toggle');
+
+    // --- Map ---
+    const map = L.map('map');
+
+    // Try geolocation for a nicer start; fallback to a world view
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          map.setView([latitude, longitude], 16);
+        },
+        () => map.setView([28.6139, 77.2090], 13) // fallback: New Delhi
+      );
+    } else {
+      map.setView([28.6139, 77.2090], 13);
+    }
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    // Layer to show buildings
+    const buildingLayer = L.geoJSON(null, {
+      style: () => ({ color: '#304FFE', weight: 1, fillOpacity: 0.25 }),
+      onEachFeature: (feature, layer) => {
+        const tags = feature.properties && feature.properties.tags ? feature.properties.tags : {};
+        const name = tags.name || '(unnamed)';
+        const levels = tags['building:levels'] || '—';
+        layer.bindPopup(
+          `<b>${name}</b><br/>`+
+          `Type: ${tags.building || 'building'}<br/>`+
+          `Levels: ${levels}`
+        );
+      }
+    }).addTo(map);
+
+    let inFlight = null;
+
+    async function fetchBuildingsForView() {
+      if (!toggleEl.checked) { statusEl.textContent = 'Detection paused.'; return; }
+
+      const bbox = map.getBounds();
+      const area = bboxAreaSqDeg(bbox);
+
+      // Gentle guardrails: if view is too wide, ask user to zoom in
+      if (map.getZoom() < 14 || area > 1.5) { // 1.5 deg^2 is very large
+        statusEl.innerHTML = '<span class="warning">Zoom in to load buildings (zoom ≥ 14).</span>';
+        return;
+      }
+
+      const s = bbox.getSouth().toFixed(6);
+      const w = bbox.getWest().toFixed(6);
+      const n = bbox.getNorth().toFixed(6);
+      const e = bbox.getEast().toFixed(6);
+
+      // Cancel any in-flight fetch by ignoring its resolution
+      const myToken = Symbol('req');
+      inFlight = myToken;
+
+      statusEl.textContent = 'Loading buildings from OpenStreetMap…';
+
+      const overpass = `[
+        out:json][timeout:25];
+        (
+          way["building"](${s},${w},${n},${e});
+          relation["building"](${s},${w},${n},${e});
+        );
+        out body;
+        >;
+        out skel qt;`;
+
+      try {
+        const res = await fetch('https://overpass-api.de/api/interpreter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+          body: new URLSearchParams({ data: overpass })
+        });
+        if (!res.ok) throw new Error('Overpass returned ' + res.status);
+        const json = await res.json();
+        if (inFlight !== myToken) return; // superseded
+
+        const geojson = osmtogeojson(json);
+
+        buildingLayer.clearLayers();
+        buildingLayer.addData(geojson);
+        const count = (geojson.features || []).filter(f => ['Polygon','MultiPolygon'].includes(f.geometry.type)).length;
+        countEl.textContent = count;
+        statusEl.textContent = count ? `Showing buildings in view.` : 'No buildings found here.';
+      } catch (err) {
+        if (inFlight !== myToken) return; // superseded
+        console.error(err);
+        statusEl.innerHTML = `<span class="warning">Error loading buildings. Try moving/zooming again.</span>`;
+      }
+    }
+
+    const debouncedFetch = debounce(fetchBuildingsForView, 600);
+
+    map.on('moveend', debouncedFetch);
+    toggleEl.addEventListener('change', () => {
+      if (toggleEl.checked) { debouncedFetch(); }
+      else { statusEl.textContent = 'Detection paused.'; }
+    });
+
+    // First load after map initializes
+    map.whenReady(() => setTimeout(debouncedFetch, 200));
+  </script>
+</body>
+</html>
