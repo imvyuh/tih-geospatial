@@ -1374,24 +1374,6 @@
 
         
     
-            var tile_layer_844890f28bed65aa08b67240556a77f1 = L.tileLayer(
-                "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-                {
-  "minZoom": 0,
-  "maxZoom": 18,
-  "maxNativeZoom": 18,
-  "noWrap": false,
-  "attribution": "CartoDB",
-  "subdomains": "abc",
-  "detectRetina": false,
-  "tms": false,
-  "opacity": 1,
-}
-
-            );
-        
-    
-            tile_layer_844890f28bed65aa08b67240556a77f1.addTo(map_71a9593eaa94575529cd19422de67ada);
         
     
             var tile_layer_ddb655498b8b5a63a52322a57c2e3752 = L.tileLayer(
@@ -1411,6 +1393,7 @@
             );
         
     
+            tile_layer_ddb655498b8b5a63a52322a57c2e3752.addTo(map_71a9593eaa94575529cd19422de67ada);
             var tile_layer_3ca85dc2e0f1a555cbf35d747473a891 = L.tileLayer(
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
                 {
@@ -6791,7 +6774,6 @@
     
             var layer_control_d68125b2173eb0bdf100bcab40bbbc83_layers = {
                 base_layers : {
-                    "Dark" : tile_layer_844890f28bed65aa08b67240556a77f1,
                     "OSM" : tile_layer_ddb655498b8b5a63a52322a57c2e3752,
                     "Satellite" : tile_layer_3ca85dc2e0f1a555cbf35d747473a891,
                 },
